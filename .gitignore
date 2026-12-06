@@ -1,0 +1,17 @@
+# Documentos internos do grupo (roteiro, guia de implementacao, anotacoes)
+docs/
+
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+.venv/
+venv/
+
+# Logs locais do bot
+logs/
+*.log
+
+# Os .pyc dos pacotes Map/, Socket/ e dto/ SAO o devkit compilado do professor:
+# NAO ignorar py3.11.9/**/*.pyc (sem eles o bot nao roda).

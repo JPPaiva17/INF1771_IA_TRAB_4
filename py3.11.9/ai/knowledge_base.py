@@ -55,6 +55,7 @@ class KnowledgeBase:
         self.pos_antes = None       # (x, y, dir) quando a ultima acao foi decidida
         self.inimigo = None         # (x, y, tempo) estimado pelo enemy#N
         self.steps_em = None        # tempo do ultimo "steps"
+        self.bloqueios = {}         # (x, y) -> tempo. casa onde bateu com inimigo perto (pode ser ele)
         self.brisas = set()         # casas visitadas com brisa
         self.flashes = set()        # casas visitadas com flash
 
@@ -76,7 +77,7 @@ class KnowledgeBase:
             return novidades
         obs = set(obs)
 
-        self._movimento(x, y, obs, novidades)
+        self._movimento(x, y, obs, tempo, novidades)
         self.ultima_acao = None
 
         c = self.cell(x, y)
@@ -119,7 +120,7 @@ class KnowledgeBase:
         self.pos_antes = None
         return novidades
 
-    def _movimento(self, x, y, obs, novidades):
+    def _movimento(self, x, y, obs, tempo, novidades):
         if self.ultima_acao not in MOVIMENTOS or self.pos_antes is None:
             return
         ax, ay, adir = self.pos_antes
@@ -136,6 +137,9 @@ class KnowledgeBase:
                 if not a.wall:
                     a.wall = True
                     novidades.append(f"parede em {alvo}")
+            elif in_bounds(*alvo):
+                # evita essa casa por uns segundos pra nao ficar batendo no inimigo
+                self.bloqueios[alvo] = tempo
         elif dist > 2 and in_bounds(*alvo):
             # andou uma casa e apareceu longe: a casa era teleporte.
             # > 2 e nao > 1 pra nao confundir com dois passos seguidos quando o semaforo estoura
@@ -193,6 +197,9 @@ class KnowledgeBase:
                 self.inimigo = (ex, ey, tempo)
 
     # ---------- consultas ----------
+
+    def bloqueios_ativos(self, tempo, duracao=3):
+        return {p for p, t in self.bloqueios.items() if tempo - t <= duracao}
 
     def inimigo_estimado(self, tempo):
         if self.inimigo and tempo - self.inimigo[2] <= VALIDADE_INIMIGO:

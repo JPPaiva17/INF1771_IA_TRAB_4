@@ -23,6 +23,7 @@ import threading
 from Map.Position import Position
 from ai import config, logger
 from ai.knowledge_base import KnowledgeBase
+from ai.pathfinding import bfs_frontier
 from enum import Enum
 from typing import List, Dict
 
@@ -336,10 +337,12 @@ class GameAI():
         # TODO: trocar pela maquina de estados (pegar > atacar > fugir > cacar > recuperar > coletar > explorar)
         # nunca pegar sem luz (-5) nem atirar sem enemy (-10)
 
-        # Exemplo de decisão aleatória:
-        n = random.randint(0,7)
-
-        acoes = ["virar_direita", "virar_esquerda", "andar", "atacar",
-                 "pegar_ouro", "pegar_anel", "pegar_powerup", "andar_re"]
-        return acoes[n], "aleatorio (sem IA ainda)"
+        # por enquanto so explora: vai ate a casa segura nao visitada mais perto
+        inicio = (self.player.x, self.player.y, self.dir)
+        with self.lock:
+            evitar = self.kb.bloqueios_ativos(self.game_time)
+            acoes, alvo = bfs_frontier(self.kb, inicio, evitar)
+        if acoes:
+            return acoes[0], f"explorar {alvo}"
+        return "", "nada seguro pra explorar"
 

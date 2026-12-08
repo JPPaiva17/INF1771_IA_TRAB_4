@@ -18,37 +18,6 @@ __version__ = "1.0.0"
 __email__ = "abaffa@inf.puc-rio.br"
 #############################################################
 
-#############################################################
-# [GRUPO] VISÃO GERAL DESTE ARQUIVO
-#
-# Bot.py faz a "ponte" entre o servidor e a nossa IA (GameAI.py).
-# Ele já vem pronto do professor. Só devemos mexer em:
-#   1. name / botcolor / host / port / thread_interval  (configuração)
-#   2. semáforo de observação (dica do professor - ver docs/IMPLEMENTACAO.md)
-#   3. (opcional) correção dos bugs marcados com "[BUG]" abaixo
-#   4. (opcional) repassar ao GameAI o estado do jogo (Ready/Game/Gameover)
-#      e o nome de quem atirou/foi atingido
-#
-# Fluxo de execução:
-#   Program.py -> Bot() -> conecta no servidor (HandleClient, compilado)
-#                       -> Timer chama timer1_Tick() a cada thread_interval
-#   timer1_Tick(): pede o status do jogo ("g"); se estado == "Game",
-#                  chama DoDecision()
-#   DoDecision():  GameAI.GetDecision() -> envia o comando -> pede o status
-#                  do jogador ("q") e as observações ("o")
-#   ReceiveCommand(): roda na thread do socket e trata TUDO o que chega
-#                  do servidor, chamando GameAI.SetStatus / GetObservations.
-#
-# ATENÇÃO (concorrência): ReceiveCommand roda na thread do socket e
-# timer1_Tick numa thread do Timer. As duas tocam no mesmo GameAI.
-#
-# Dependências compiladas (.pyc Python 3.11 - NÃO apagar/editar):
-#   Socket/HandleClient.pyc  -> socket TCP + métodos send*()
-#   dto/PlayerInfo.pyc       -> enums Direction(north,east,south,west)
-#                               e State(ready,game,dead,gameover)
-#   dto/ScoreBoard.pyc, dto/ShotInfo.pyc, Map/Position.pyc
-#############################################################
-
 from threading import Timer
 from GameAI import GameAI
 import Socket.HandleClient
@@ -64,15 +33,11 @@ import re
 # </summary>
 class Bot():
 
-    # ---------------- [GRUPO] CONFIGURAÇÃO DO BOT ----------------
-    # TODO(grupo): descomentar e escolher a cor (R, G, B de 0 a 255).
-    #   Sem cor definida, o servidor sorteia uma cor a cada conexão.
+    # TODO: escolher nossa cor e nome. sem cor o servidor sorteia uma a cada conexao
     #Descomente para escolher uma cor
     #botcolor = (255,0,0)  # BOT COLOR
-    # TODO(grupo): trocar pelo nome do nosso bot (aparece no placar).
     name = "INF1771 Bot Example1" # BOT NAME
-    # Servidor de treino oficial (enunciado 2025.2). No dia da
-    # competição o endereço pode mudar: confirmar com o professor.
+    # servidor de treino. confirmar se no dia da competicao e o mesmo
     host = "atari.icad.puc-rio.br" # SERVER
     port = 8888
 
@@ -81,15 +46,9 @@ class Bot():
     timer1 = None
     
     running = True
-    # Intervalo entre decisões, em segundos.
-    #   0.1 = velocidade real (usar na competição)
-    #   1.0 = debug: 1 comando por segundo, fácil de acompanhar no visualizador
     thread_interval = 0.1 # USE BETWEEN 0.1 and 1 (0.1 real setting, 1 debug settings and makes the bot slower)
 
-    # [BUG] playerList é um dict, mas o tratamento de "player" (em
-    # ReceiveCommand) chama self.playerList.append(...), que não existe
-    # em dict. O erro é engolido pelo try/except e só aparece no console.
-    # Não afeta o jogo (a lista de jogadores não é usada pela IA).
+    # obs: isso e um dict mas la embaixo usam .append(), da erro (o try engole). nao usamos pra nada
     playerList = {} #new Dictionary<long, PlayerInfo>
     shotList = [] #new List<ShotInfo>
     scoreList = [] #List<ScoreBoard>
@@ -101,12 +60,8 @@ class Bot():
     msg = []
     msgSeconds = 0
     gamestatus_interval = 0
-    # [BUG] Nome inconsistente: aqui é "sayHello" (H maiúsculo), mas
-    # timer1_Tick lê "self.sayhello" (minúsculo). Hoje funciona porque
-    # SocketStatusChange cria "self.sayhello = 1" ao conectar, antes do
-    # primeiro tick. Se essa ordem mudar, timer1_Tick levanta
-    # AttributeError, a thread do Timer morre e o bot PARA de jogar.
-    # Correção sugerida: usar um único nome (ex.: sayhello) nos 3 lugares.
+    # obs: aqui ta sayHello mas no timer1_Tick e sayhello. so funciona porque o
+    # SocketStatusChange cria o sayhello antes do primeiro tick. corrigir
     sayHello = 0
 
     # <summary>
@@ -146,26 +101,9 @@ class Bot():
     # </summary>
     # <param name="sender">Sender object</param>
     # <param name="args">Event arguments</param>
-    #
-    # [GRUPO] Protocolo recebido (cmd já vem quebrado por ";"):
-    #   "o"            -> observações. cmd[1] = "breeze,flash,enemy#3"...
-    #                     vazio = nenhuma observação -> GetObservationsClean()
-    #                     NOTA: com observações, o GameAI NÃO recebe um
-    #                     Clean antes; a limpeza deve ser feita dentro de
-    #                     GetObservations (ver docs/IMPLEMENTACAO.md).
-    #   "s"            -> status do jogador:
-    #                     x ; y ; dir(north/east/south/west) ; state ; score ; energy
-    #                     state ∈ {ready, game, dead, gameover}
-    #   "g"            -> estado do jogo ; tempo (Ready / Game / Gameover)
-    #   "u"            -> placar: nome#connected#score#energy[#cor] ...
-    #   "h" ; nome     -> NOSSO tiro acertou "nome" -> GetObservations(["hit"])
-    #   "d" ; nome     -> "nome" acertou NÓS        -> GetObservations(["damage"])
-    #                     h/d chegam a qualquer momento (fora do ciclo).
-    #                     O GameAI recebe só "hit"/"damage", SEM o nome.
-    #   "player", "notification", "hello", "goodbye", "changename" -> só log.
-    #
-    # TODO(grupo) - semáforo: no fim do bloco "o", marcar que a observação
-    #   chegou (ex.: self.received_observation = True). Ver docs.
+    # roda na thread do socket, ao mesmo tempo que o timer
+    # "o" = observacoes, "s" = status (x;y;dir;state;score;energy), "g" = estado do jogo
+    # "h" e "d" (hit/damage) chegam a qualquer hora e so passam "hit"/"damage" pro GameAI, sem o nome
     def ReceiveCommand(self, cmd):
 
         if len(cmd) > 0:
@@ -173,6 +111,8 @@ class Bot():
                     
                 ######################################################        
 
+                # quando vem observacao NAO chama o Clean antes, tem que limpar dentro do GetObservations
+                # TODO: semaforo, marcar aqui que a observacao chegou
                 if cmd[0] ==  "o":
                     if len(cmd) > 1:
                     
@@ -237,11 +177,7 @@ class Bot():
                     
                 ######################################################        
 
-                # "g": estado do jogo. Uma troca de estado (ex.: Gameover ->
-                # Ready -> Game) indica NOVA PARTIDA.
-                # TODO(grupo): avisar o GameAI aqui para zerar a knowledge
-                # base (ex.: self.gameAi.OnGameStatus(cmd[1])). A memória
-                # NÃO pode persistir entre partidas (regra do professor).
+                # mudou o estado = partida nova. TODO: avisar o GameAI pra zerar o mapa
                 elif cmd[0] == "g":
                     if len(cmd) == 3:
                         if self.gameStatus != cmd[1]:
@@ -378,17 +314,7 @@ class Bot():
     # <summary>
     # Send decision command
     # </summary>
-    #
-    # [GRUPO] Strings que GameAI.GetDecision() pode retornar:
-    #   "virar_direita"  -> d (vira 90° à direita)       custo -1
-    #   "virar_esquerda" -> a (vira 90° à esquerda)      custo -1
-    #   "andar"          -> w (frente)                   custo -1
-    #   "andar_re"       -> s (ré, sem virar)            custo -1
-    #   "atacar"         -> e (atira em linha reta)      custo -10
-    #   "pegar_ouro" / "pegar_anel" / "pegar_powerup"
-    #                    -> t (os 3 são o MESMO comando) custo -5 (+ item)
-    # Qualquer outra string (ex.: "") não envia ação nenhuma: o bot só
-    # pede status/observação nesse ciclo (útil como "esperar").
+    # os tres pegar_* mandam o mesmo comando. string desconhecida ("") nao manda nada
     def sendDecision(self, decision):
         if decision == "virar_direita":
             self.client.sendTurnRight()
@@ -410,31 +336,19 @@ class Bot():
     # <summary>
     # Execute some decision
     # </summary>
-    #
-    # TODO(grupo) - SEMÁFORO (recomendado pelo professor):
-    #   Se o ciclo for rápido demais, GetDecision() roda ANTES da resposta
-    #   do "o" chegar e o bot decide com observação velha (ex.: cai num
-    #   poço que já estava "sentido"). Solução:
-    #     - só decidir se self.received_observation == True;
-    #     - após pedir observação, pôr self.received_observation = False;
-    #     - ReceiveCommand("o") volta a pôr True.
-    #   Também é aqui o lugar natural para o LOG em tela de cada ação
-    #   (requisito do enunciado), se não for feito dentro do GameAI.
+    # TODO: semaforo. so decidir depois que a observacao do ciclo anterior chegou,
+    # senao a 0.1s ele decide com observacao velha e cai em buraco
     def DoDecision(self):
-
+        
         decision = self.gameAi.GetDecision()
         self.sendDecision(decision)
         self.client.sendRequestUserStatus()
         self.client.sendRequestObservation()
 
 
-    #
-    # [GRUPO] "Game loop": roda a cada thread_interval numa thread do Timer
-    # e se reagenda no final. Se uma exceção escapar daqui, o reagendamento
-    # não acontece e o bot para (sem reconectar). Fora do estado "Game",
-    # imprime status/placar a cada 5 s.
+    # loop principal. se der excecao aqui o timer nao reagenda e o bot para
     def timer1_Tick(self):
-
+                
         if self.client.connected:
             if self.sayhello == 0:
                 self.sayhello = 1
@@ -496,10 +410,7 @@ class Bot():
 
         else:
             print("Disconnected")
-            # [BUG] "running" não existe como variável local/global: o
-            # correto seria "self.running". Ao desconectar, isto levanta
-            # NameError e o bot NÃO reconecta sozinho -> reiniciar o
-            # programa. Corrigir antes da competição (Wi-Fi pode cair).
+            # bug: deveria ser self.running. do jeito que ta da NameError e nao reconecta
             if running:
                 self.sayhello = 0
             

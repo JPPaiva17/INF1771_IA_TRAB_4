@@ -18,30 +18,6 @@ __version__ = "1.0.0"
 __email__ = "abaffa@inf.puc-rio.br"
 #############################################################
 
-#############################################################
-# [GRUPO] VISÃO GERAL DESTE ARQUIVO
-#
-# É AQUI que fica o nosso trabalho. Hoje o GameAI só guarda o status
-# do jogador e decide ALEATORIAMENTE. Precisamos implementar:
-#   1. Knowledge base (mapa 59x34 em memória) - em GetObservations
-#   2. Limpeza das observações do ciclo        - em GetObservationsClean
-#   3. Decisão (máquina de estados + A*)       - em GetDecision
-#   4. Reset da memória a cada nova partida (regra: nada persiste)
-# Passo a passo completo em docs/IMPLEMENTACAO.md.
-#
-# Sistema de coordenadas (deduzido de NextPositionAhead):
-#   origem no canto superior esquerdo; x cresce para LESTE,
-#   y cresce para o SUL ("north" = y - 1).
-#   Direções: "north", "east", "south", "west" (sempre minúsculas).
-#
-# Quem chama os métodos daqui (Bot.py):
-#   SetStatus(...)          <- resposta "s" (a cada ciclo)
-#   GetObservations([...])  <- resposta "o" com conteúdo, e também
-#                              ["hit"] / ["damage"] a qualquer momento
-#   GetObservationsClean()  <- resposta "o" VAZIA (nada observado)
-#   GetDecision()           <- a cada thread_interval durante "Game"
-#############################################################
-
 import random
 from Map.Position import Position
 from enum import Enum
@@ -52,10 +28,8 @@ from typing import List, Dict
 # </summary>
 class GameAI():
 
-    # Atributos de CLASSE (compartilhados entre instâncias). Funciona
-    # porque o Bot cria um único GameAI, mas a knowledge base deve ser
-    # criada no __init__/reset (atributo de instância), não aqui.
-    # state ∈ {"ready", "game", "dead", "gameover"} (enum State do devkit)
+    # state pode ser ready, game, dead ou gameover
+    # o mapa da memoria tem que ser criado no __init__/reset, nao aqui na classe
     player = Position()
     state = "ready"
     dir = "north"
@@ -71,15 +45,9 @@ class GameAI():
     # <param name="state">player state</param>
     # <param name="score">player score</param>
     # <param name="energy">player energy</param>
-    #
-    # [GRUPO] Chamado a cada resposta "s". Comparar a posição nova com a
-    # anterior permite detectar:
-    #   - passo normal (mudou 1 casa na direção esperada);
-    #   - "blocked" (não mudou);
-    #   - TELEPORTE (saltou para longe sem ter andado normalmente);
-    #   - morte/respawn (state == "dead" ou energia voltou a 100).
+    # comparando com a posicao anterior da pra saber se bateu (nao mexeu) ou se teleportou (pulou longe)
     def SetStatus(self, x: int, y: int, dir: str, state: str, score: int, energy: int):
-
+        
         self.SetPlayerPosition(x, y)
         self.dir = dir.lower()
 
@@ -95,9 +63,7 @@ class GameAI():
     def GetCurrentObservableAdjacentPositions(self) -> List[Position]:
         return self.GetObservableAdjacentPositions(self.player)
         
-    # As 4 vizinhas (sem diagonal) de "pos". São exatamente as casas
-    # afetadas por "breeze" (poço) e "flash" (teleporte).
-    # ATENÇÃO: não filtra os limites do mapa (pode devolver x=-1, y=34...).
+    # nao checa os limites do mapa, pode voltar coordenada negativa
     def GetObservableAdjacentPositions(self, pos):
         ret = []
 
@@ -113,10 +79,8 @@ class GameAI():
     # Get list of all adjacent positions (including diagonal)
     # </summary>
     # <returns>List of all adjacent positions (including diagonal)</returns>
-    # Nenhum sensor do jogo usa diagonais: esta função é pouco útil
-    # para inferência (breeze/flash são só nas 4 vizinhas).
     def GetAllAdjacentPositions(self):
-
+    
         ret = []
 
         ret.append(Position(self.player.x - 1, self.player.y - 1))
@@ -132,8 +96,8 @@ class GameAI():
 
         return ret
 
-    # Casa "steps" posições à frente na direção atual. Útil para
-    # converter "enemy#N" em coordenada: NextPositionAhead(N).
+    # north diminui o y, entao a origem e no canto de cima a esquerda
+    # da pra usar com o N do enemy#N pra saber onde ta o inimigo
     def NextPositionAhead(self, steps):
         ret = None
         if self.dir == "north":
@@ -152,10 +116,8 @@ class GameAI():
     # <returns>next forward position</returns>
     def NextPosition(self) -> Position:
         return self.NextPositionAhead(1)
-
-    # [NOTA] NextPosition está definido DUAS vezes; em Python vale a
-    # última definição (esta abaixo). O comportamento é idêntico ao de
-    # NextPositionAhead(1), então pode-se apagar uma das duas.
+        
+    # NextPosition ta definido duas vezes, vale essa de baixo (faz a mesma coisa)
     def NextPosition(self):
     
         ret = None
@@ -204,26 +166,7 @@ class GameAI():
         # como seu bot vai memorizar os lugares por onde passou?
         # aqui, recebe-se as observacoes dos sensores para as
         # coordenadas atuais do player
-        #
-        # [GRUPO] Significado de cada observação e o que fazer
-        # (detalhes e regras de inferência em docs/IMPLEMENTACAO.md):
-        #   blocked    -> casa à frente/atrás é PAREDE; posição não mudou
-        #   steps      -> inimigo a <= 2 casas (Manhattan), posição incerta
-        #   breeze     -> POÇO numa das 4 vizinhas (-1000 se cair!)
-        #   flash      -> TELEPORTE numa das 4 vizinhas
-        #   blueLight  -> TESOURO aqui (ouro +1000 / anel +500) -> pegar
-        #   redLight   -> POWER-UP aqui (+10/+20/+50 energia)   -> pegar
-        #   greenLight -> veneno (não aparece nos mapas do trabalho)
-        #   weakLight  -> indefinido (não aparece nos mapas)    -> ignorar
-        #   damage     -> levamos tiro (chega fora do ciclo, via "d")
-        #   hit        -> nosso tiro acertou (chega fora do ciclo, via "h")
-        #   enemy#N    -> inimigo em linha reta À FRENTE a N casas (N<=10)
-        #
-        # ATENÇÃO: quando há observações, o Bot NÃO chama
-        # GetObservationsClean() antes. As observações de sensores do
-        # ciclo (breeze, flash, luzes...) devem ser zeradas aqui no
-        # início, MAS damage/hit chegam sozinhos (lista de 1 item) e não
-        # podem apagar as observações do ciclo atual.
+        # damage e hit chegam sozinhos fora do ciclo, nao podem apagar as outras observacoes
         for s in o:
         
             if s == "blocked":
@@ -257,11 +200,8 @@ class GameAI():
                 pass
             
             elif s.startswith("enemy#"):
-                # O enunciado avisa que pode vir escrito "eneny#xx" (typo
-                # do servidor). Conferir no log se aparece; se sim, tratar
-                # os dois prefixos.
-                # [NOTA] "steps" aqui é variável LOCAL e se perde ao sair
-                # da função: guardar em self (ex.: self.enemy_distance).
+                # o enunciado fala que pode vir "eneny#", ver no log
+                # TODO: guardar em self, essa variavel steps se perde
                 try:
                     steps = int(s.replace("enemy#", ""))
                 except:
@@ -298,15 +238,8 @@ class GameAI():
         # 4- envia decisão ao servidor
         # 5- após ação enviada, reinicia voltando ao passo 1
         
-        # [GRUPO] Estratégia escolhida (docs/IMPLEMENTACAO.md):
-        #   Máquina de estados com prioridades:
-        #     1 PEGAR  (luz na casa)      2 ATACAR (enemy#N à frente)
-        #     3 FUGIR  (damage/energia baixa)  4 CAÇAR (steps)
-        #     5 RECUPERAR (power-up conhecido) 6 COLETAR (tesouro conhecido)
-        #     7 EXPLORAR (BFS até fronteira segura) 8 ARRISCAR (menor risco)
-        #   + A* sobre (x, y, direção) na knowledge base para navegar.
-        # Nunca retornar "pegar_*" sem luz (-5) nem "atacar" sem alvo (-10).
-        # Retornar "" = não agir neste ciclo.
+        # TODO: trocar pela maquina de estados (pegar > atacar > fugir > cacar > recuperar > coletar > explorar)
+        # nunca pegar sem luz (-5) nem atirar sem enemy (-10)
 
         # Exemplo de decisão aleatória:
         n = random.randint(0,7)

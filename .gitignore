@@ -1,15 +1,123 @@
-# Documentos internos do grupo (roteiro, guia de implementacao, anotacoes)
 docs/
 server_py3.11.9/
 
-# macOS
-.DS_Store
 
-# Python
+# arquivos soltos que a gente baixa pra consultar
+*.pdf
+*.zip
+*.rar
+*.7z
+
 __pycache__/
+*.py[o]
+*$py.class
+*.so
+
+# ambientes virtuais
 .venv/
 venv/
+env/
+ENV/
+.env/
+virtualenv/
 
-# Logs locais do bot
+# variaveis de ambiente / segredos
+.env
+.env.*
+*.secret
+
+# empacotamento
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+wheels/
+pip-wheel-metadata/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# testes, lint e tipos
+.pytest_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.cover
+.hypothesis/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+
+# jupyter / ipython
+.ipynb_checkpoints/
+profile_default/
+ipython_config.py
+
+# profiling
+*.prof
+*.lprof
+
+# ---------------- logs e saidas do bot ----------------
 logs/
 *.log
+*.out
+saidas/
+mapas_debug/
+
+# ---------------- editores ----------------
+.vscode/
+!.vscode/settings.json
+!.vscode/launch.json
+.idea/
+*.iml
+*.sublime-project
+*.sublime-workspace
+.spyderproject
+.spyproject
+.ropeproject
+*.swp
+*.swo
+*~
+.netrwhist
+.history/
+
+# ---------------- sistema ----------------
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+.TemporaryItems
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# Linux
+.directory
+.Trash-*
+.nfs*
+
+# ---------------- temporarios ----------------
+*.tmp
+*.temp
+*.bak
+*.orig
+tmp/
+temp/
+scratch/

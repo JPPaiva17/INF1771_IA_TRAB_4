@@ -1,6 +1,11 @@
 docs/
 server_py3.11.9/
 
+# simulador local, sonda e testes (so pra uso nosso)
+tools/
+tests/
+testes/
+
 
 # arquivos soltos que a gente baixa pra consultar
 *.pdf

@@ -60,6 +60,12 @@ class Bot():
     last_msg_at = 0.0
     silence_timeout = 5.0
     reconnect_lock = Lock()
+    # o timer e o socket podem chamar DoDecision ao mesmo tempo, so um decide por vez
+    decision_lock = Lock()
+    # mesmo decidindo na hora, nunca mais rapido que isso (o professor falou que 0.05 tudo bem,
+    # sem limite ia dar dezenas de tiros por segundo)
+    min_interval = 0.05
+    last_decision_at = 0.0
 
     playerList = {} #new Dictionary<long, PlayerInfo>
     shotList = [] #new List<ShotInfo>
@@ -151,6 +157,16 @@ class Bot():
                         self.gameAi.GetObservationsClean()
 
                     self.received_observation = True
+
+                    # inimigo na mira: decide na hora em vez de esperar o proximo tick.
+                    # num duelo quem atira primeiro ganha (o professor sugeriu isso no video)
+                    # se ainda nao deu o intervalo minimo, agenda pra quando der
+                    if self.gameStatus == "Game" and len(cmd) > 1 and "#" in cmd[1]:
+                        espera = self.min_interval - (time.time() - self.last_decision_at)
+                        if espera <= 0:
+                            self.DoDecision()
+                        else:
+                            Timer(espera, self.DoDecision).start()
                     
                 ######################################################        
 
@@ -359,11 +375,23 @@ class Bot():
     # so decide depois que a observacao do ciclo anterior chegou,
     # senao a 0.1s ele decide com observacao velha e cai em buraco
     def DoDecision(self):
+        if not self.decision_lock.acquire(blocking=False):
+            return
+        try:
+            self._DoDecision()
+        finally:
+            self.decision_lock.release()
+
+    def _DoDecision(self):
 
         if not self.received_observation:
             if time.time() - self.obs_requested_at < self.obs_timeout:
                 return
             print("observacao nao chegou, decidindo mesmo assim")
+
+        if time.time() - self.last_decision_at < self.min_interval:
+            return
+        self.last_decision_at = time.time()
 
         decision = self.gameAi.GetDecision()
         self.sendDecision(decision)

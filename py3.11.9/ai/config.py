@@ -25,6 +25,8 @@ POWERUP_SEEK_ENERGY = 70    # abaixo disso vale ir buscar power-up conhecido
 HUNT_MAX_TURNS = 3          # giros procurando inimigo antes de desistir
 DANO_RECENTE = 1.5          # segundos que um tiro levado ainda conta como "acabei de levar"
 FUGA_MAX = 2.5              # segundos no maximo fugindo de um tiro
+ENERGIA_CRITICA = 20        # com isso ou menos, levando tiro, foge em vez de trocar tiro
+ACERTOS_PRA_MATAR = 8       # se ja acertei o alvo isso tudo ele ta quase morto, vale insistir
 
 ANTI_LOOP_JANELA = 16       # olha as ultimas N posicoes
 ANTI_LOOP_DISTINTAS = 3     # se ficou em <= N casas diferentes nesse tempo, ta em loop

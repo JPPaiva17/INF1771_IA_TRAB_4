@@ -21,6 +21,7 @@ __email__ = "abaffa@inf.puc-rio.br"
 import random
 import threading
 import time
+from collections import Counter
 from Map.Position import Position
 from ai import config, logger
 from ai.knowledge_base import KnowledgeBase
@@ -54,6 +55,9 @@ class GameAI():
         self.fsm = Maquina()
         self.ultimo_dano = -1e9
         self.ultimo_hit = -1e9
+        # quantas vezes cada um acertou a gente / a gente acertou cada um (so na partida)
+        self.agressores = Counter()
+        self.acertos = Counter()
         # GetObservations vem da thread do socket e GetDecision da thread do timer
         self.lock = threading.Lock()
 
@@ -296,6 +300,8 @@ class GameAI():
             self.fsm.reset()
         self.ultimo_dano = -1e9
         self.ultimo_hit = -1e9
+        self.agressores.clear()
+        self.acertos.clear()
         self.last_attacker = None
         self.last_target = None
         self.obs = []
@@ -305,11 +311,13 @@ class GameAI():
     # nome de quem atirou na gente / de quem a gente acertou
     def OnDamage(self, nome):
         self.last_attacker = nome
-        logger.evento(self.game_time, f"levou tiro de {nome}")
+        self.agressores[nome] += 1
+        logger.evento(self.game_time, f"levou tiro de {nome} ({self.agressores[nome]}x na partida)")
 
     def OnHit(self, nome):
         self.last_target = nome
-        logger.evento(self.game_time, f"acertou {nome}")
+        self.acertos[nome] += 1
+        logger.evento(self.game_time, f"acertou {nome} ({self.acertos[nome]}x na partida)")
 
 
     # <summary>
@@ -349,7 +357,8 @@ class GameAI():
         ctx = Contexto(x=self.player.x, y=self.player.y, dir=self.dir, energia=self.energy,
                        obs=set(self.obs), kb=self.kb, tempo_jogo=self.game_time,
                        enemy_steps=self.enemy_steps, ultimo_dano=self.ultimo_dano,
-                       ultimo_hit=self.ultimo_hit)
+                       ultimo_hit=self.ultimo_hit,
+                       acertos_alvo=self.acertos[self.last_target] if self.last_target else 0)
         with self.lock:
             estado, acao, motivo = self.fsm.decide(ctx)
         return acao, f"{estado.value.upper()}: {motivo}"

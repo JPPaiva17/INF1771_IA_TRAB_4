@@ -37,6 +37,7 @@ class Contexto:
     agora: float = field(default_factory=time.monotonic)
     ultimo_dano: float = -1e9         # monotonic do ultimo tiro levado
     ultimo_hit: float = -1e9          # monotonic do ultimo tiro acertado
+    acertos_alvo: int = 0             # quantas vezes ja acertei o ultimo que eu acertei
 
     @property
     def pos(self):
@@ -60,6 +61,8 @@ class Maquina:
         self.pegou_em = {}            # (x, y) -> monotonic da ultima tentativa de pegar
         self.fuga_alvo = None
         self.fuga_desde = 0.0
+        self.fuga_eixo = None         # "x" ou "y": eixo da ultima fuga lateral
+        self.fuga_fim = -1e9          # quando a ultima fuga terminou
         self.modo_fraco = False       # histerese da energia baixa
 
     # ---------- entrada ----------
@@ -113,10 +116,15 @@ class Maquina:
         return None
 
     def atacar(self, ctx):
-        if ctx.enemy_steps is not None:
-            self.giros_caca = 0
-            return "atacar", f"inimigo a {ctx.enemy_steps} na frente"
-        return None
+        if ctx.enemy_steps is None:
+            return None
+        self.giros_caca = 0
+        levando_tiro = ctx.agora - ctx.ultimo_dano <= config.DANO_RECENTE
+        quase_morto = ctx.acertos_alvo >= config.ACERTOS_PRA_MATAR
+        # quase sem energia e levando tiro: trocar tiro e perder. so insiste se ele tambem ta quase morto
+        if ctx.energia <= config.ENERGIA_CRITICA and levando_tiro and not quase_morto:
+            return None
+        return "atacar", f"inimigo a {ctx.enemy_steps} na frente"
 
     def fugir(self, ctx):
         levou_tiro = ctx.agora - ctx.ultimo_dano <= config.DANO_RECENTE
@@ -125,6 +133,7 @@ class Maquina:
         if self.fuga_alvo is not None:
             if ctx.pos == self.fuga_alvo or ctx.agora - self.fuga_desde > config.FUGA_MAX:
                 self.fuga_alvo = None
+                self.fuga_fim = ctx.agora
             else:
                 cam = self._caminho_ate(ctx, self.fuga_alvo)
                 if cam:
@@ -136,11 +145,15 @@ class Maquina:
             # tem que sair de lado
             alvo = self._casa_lateral(ctx)
             if alvo:
+                self.fuga_eixo = "x" if alvo[1] == ctx.y else "y"
                 self.fuga_alvo = alvo
                 self.fuga_desde = ctx.agora
                 cam = self._caminho_ate(ctx, alvo)
                 if cam:
                     return cam[0], f"levou tiro, saindo de lado pra {alvo}"
+            # corredor sem saida do lado: pelo menos vira pra tentar achar quem ta atirando
+            if ctx.energia > config.ENERGIA_CRITICA:
+                return "virar_direita", "levou tiro num corredor, virando pra achar o atirador"
 
         if self.modo_fraco and "steps" in ctx.obs:
             alvo = self._casa_longe(ctx, 4)
@@ -159,6 +172,13 @@ class Maquina:
         if ctx.energia < config.FIGHT_ENERGY or self.giros_caca >= config.HUNT_MAX_TURNS:
             return None
         self.giros_caca += 1
+        # se vi ele na mira faz pouco, vira pro lado de onde ele tava em vez de girar no escuro
+        visto = ctx.kb.inimigo_estimado(ctx.tempo_jogo)
+        if visto and visto != ctx.pos:
+            d = _direcao_para(ctx.pos, visto)
+            if d != ctx.dir:
+                giro = "virar_esquerda" if turn_left(ctx.dir) == d else "virar_direita"
+                return giro, f"inimigo perto, virando pra onde ele tava {visto}"
         return "virar_direita", f"inimigo perto, procurando ({self.giros_caca}/{config.HUNT_MAX_TURNS})"
 
     def recuperar(self, ctx):
@@ -221,8 +241,16 @@ class Maquina:
         return astar(ctx.kb, ctx.estado_busca, alvo, self._evitar(ctx))
 
     def _casa_lateral(self, ctx):
-        # casa segura do lado esquerdo ou direito (perpendicular a onde to olhando)
-        for d in (turn_left(ctx.dir), turn_right(ctx.dir)):
+        # casa segura do lado esquerdo ou direito (perpendicular a onde to olhando).
+        # se acabei de fugir e levei tiro de novo, o atirador ta no eixo que eu fugi,
+        # entao agora foge no outro eixo (senao fica rodando na linha dele)
+        dirs = [turn_left(ctx.dir), turn_right(ctx.dir)]
+        if self.fuga_eixo and ctx.agora - self.fuga_fim < config.DANO_RECENTE * 2:
+            if self.fuga_eixo == "x":
+                dirs = ["north", "south"]
+            else:
+                dirs = ["east", "west"]
+        for d in dirs:
             nx, ny = ahead(ctx.x, ctx.y, d)
             if passavel(ctx.kb, nx, ny, self._evitar(ctx)):
                 return (nx, ny)
@@ -278,3 +306,12 @@ class Maquina:
                 p_tele = 0.0 if c.no_tele else prob(v, kb.flashes, "no_tele")
                 r.append((v, p_poco, p_tele))
         return r
+
+
+def _direcao_para(de, para):
+    # direcao que mais aproxima (o eixo com mais diferenca)
+    dx, dy = para[0] - de[0], para[1] - de[1]
+    if abs(dx) >= abs(dy):
+        return "east" if dx > 0 else "west"
+    return "south" if dy > 0 else "north"
+

@@ -18,7 +18,7 @@ __version__ = "1.0.0"
 __email__ = "abaffa@inf.puc-rio.br"
 #############################################################
 
-from threading import Timer
+from threading import Timer, Lock
 from GameAI import GameAI
 import Socket.HandleClient
 from Socket.HandleClient import HandleClient
@@ -26,6 +26,7 @@ from dto.PlayerInfo import PlayerInfo
 from dto.ScoreBoard import ScoreBoard
 import time
 import datetime
+import os
 import re
 
 # <summary>
@@ -33,22 +34,33 @@ import re
 # </summary>
 class Bot():
 
-    # TODO: escolher nossa cor e nome. sem cor o servidor sorteia uma a cada conexao
-    #Descomente para escolher uma cor
-    #botcolor = (255,0,0)  # BOT COLOR
-    name = "INF1771 Bot Example1" # BOT NAME
+    # sem cor o servidor sorteia uma a cada conexao
+    botcolor = (255,255,255)  # BOT COLOR
+    name = "Donk" # BOT NAME
     # servidor de treino. confirmar se no dia da competicao e o mesmo
-    host = "atari.icad.puc-rio.br" # SERVER
-    port = 8888
+    # BOT_HOST=localhost pra usar o simulador sem mexer aqui
+    host = os.environ.get("BOT_HOST", "atari.icad.puc-rio.br") # SERVER
+    port = int(os.environ.get("BOT_PORT", "8888"))
 
     client = None
     gameAi = None
     timer1 = None
     
     running = True
-    thread_interval = 0.1 # USE BETWEEN 0.1 and 1 (0.1 real setting, 1 debug settings and makes the bot slower)
+    thread_interval = float(os.environ.get("BOT_INTERVAL", "0.1")) # USE BETWEEN 0.1 and 1 (0.1 real setting, 1 debug settings and makes the bot slower)
 
-    # obs: isso e um dict mas la embaixo usam .append(), da erro (o try engole). nao usamos pra nada
+    # semaforo: so decide de novo depois que a observacao pedida chegou.
+    # se ela nao chegar em obs_timeout segundos libera mesmo assim pra nao travar
+    received_observation = True
+    obs_requested_at = 0.0
+    obs_timeout = 0.5
+
+    # o HandleClient nao percebe quando o servidor cai (recv vazio nao da erro),
+    # entao se ficar sem receber nada por esse tempo a gente reconecta na mao
+    last_msg_at = 0.0
+    silence_timeout = 5.0
+    reconnect_lock = Lock()
+
     playerList = {} #new Dictionary<long, PlayerInfo>
     shotList = [] #new List<ShotInfo>
     scoreList = [] #List<ScoreBoard>
@@ -60,9 +72,8 @@ class Bot():
     msg = []
     msgSeconds = 0
     gamestatus_interval = 0
-    # obs: aqui ta sayHello mas no timer1_Tick e sayhello. so funciona porque o
-    # SocketStatusChange cria o sayhello antes do primeiro tick. corrigir
-    sayHello = 0
+    # era sayHello aqui e sayhello no resto, deixei tudo minusculo
+    sayhello = 0
 
     # <summary>
     # Bot Constructor
@@ -82,6 +93,7 @@ class Bot():
             print("Connection failed... Trying to connect in 5 seconds...")
             time.sleep(5)
 
+        self.last_msg_at = time.time()
         self.timer1.start()
 
     
@@ -106,13 +118,14 @@ class Bot():
     # "h" e "d" (hit/damage) chegam a qualquer hora e so passam "hit"/"damage" pro GameAI, sem o nome
     def ReceiveCommand(self, cmd):
 
+        self.last_msg_at = time.time()
+
         if len(cmd) > 0:
             try:
                     
                 ######################################################        
 
                 # quando vem observacao NAO chama o Clean antes, tem que limpar dentro do GetObservations
-                # TODO: semaforo, marcar aqui que a observacao chegou
                 if cmd[0] ==  "o":
                     if len(cmd) > 1:
                     
@@ -136,6 +149,8 @@ class Bot():
                         
                     else:
                         self.gameAi.GetObservationsClean()
+
+                    self.received_observation = True
                     
                 ######################################################        
 
@@ -156,7 +171,7 @@ class Bot():
                     
                     if len(cmd) == 8:
                         if int(cmd[1]) not in self.playerList:
-                            self.playerList.append(int(cmd[1]), 
+                            self.playerList[int(cmd[1])] = (
                                 PlayerInfo(
                                     int(cmd[1]),
                                     cmd[2],
@@ -177,7 +192,7 @@ class Bot():
                     
                 ######################################################        
 
-                # mudou o estado = partida nova. TODO: avisar o GameAI pra zerar o mapa
+                # mudou o estado (Ready, Game, Gameover). o GameAI usa isso pra zerar a memoria
                 elif cmd[0] == "g":
                     if len(cmd) == 3:
                         if self.gameStatus != cmd[1]:
@@ -185,6 +200,8 @@ class Bot():
 
                         if self.gameStatus != cmd[1]:
                             print("New Game Status: " + cmd[1])
+                            self.received_observation = True
+                            self.gameAi.OnGameStatus(cmd[1])
                             self.client.sendRequestUserStatus()
                             self.client.sendRequestObservation()
                         elif self.time > int(cmd[2]):
@@ -192,6 +209,7 @@ class Bot():
 
                         self.gameStatus = cmd[1]
                         self.time = int(cmd[2])
+                        self.gameAi.game_time = self.time
                     
                 ######################################################        
 
@@ -277,6 +295,7 @@ class Bot():
                         o = []
                         o.append("hit")
                         self.gameAi.GetObservations(o)
+                        self.gameAi.OnHit(cmd[1])
                         self.msg.append("you hit " + cmd[1])                    
                     
                 ######################################################        
@@ -286,6 +305,7 @@ class Bot():
                         o = []
                         o.append("damage")
                         self.gameAi.GetObservations(o)
+                        self.gameAi.OnDamage(cmd[1])
                         self.msg.append(cmd[1] + " hit you")                    
                     
                 ######################################################        
@@ -336,19 +356,40 @@ class Bot():
     # <summary>
     # Execute some decision
     # </summary>
-    # TODO: semaforo. so decidir depois que a observacao do ciclo anterior chegou,
+    # so decide depois que a observacao do ciclo anterior chegou,
     # senao a 0.1s ele decide com observacao velha e cai em buraco
     def DoDecision(self):
-        
+
+        if not self.received_observation:
+            if time.time() - self.obs_requested_at < self.obs_timeout:
+                return
+            print("observacao nao chegou, decidindo mesmo assim")
+
         decision = self.gameAi.GetDecision()
         self.sendDecision(decision)
+        self.received_observation = False
+        self.obs_requested_at = time.time()
         self.client.sendRequestUserStatus()
         self.client.sendRequestObservation()
 
 
-    # loop principal. se der excecao aqui o timer nao reagenda e o bot para
+    # loop principal. o try e pra uma excecao na IA nao matar o timer
     def timer1_Tick(self):
-                
+        try:
+            self.tick()
+        except Exception as ex:
+            print("erro no tick:", repr(ex))
+        finally:
+            if self.running:
+                self.timer1 = Timer(self.thread_interval, self.timer1_Tick)
+                self.timer1.start()
+
+    def tick(self):
+
+        if self.client.connected and time.time() - self.last_msg_at > self.silence_timeout:
+            self.Reconnect("servidor parou de responder")
+            return
+
         if self.client.connected:
             if self.sayhello == 0:
                 self.sayhello = 1
@@ -388,10 +429,6 @@ class Bot():
                 self.msg.clear()
 
             self.msgSeconds  = 0
-        
-        if self.running:
-            self.timer1 = Timer(self.thread_interval, self.timer1_Tick)
-            self.timer1.start()
 
 
     def SocketStatusChange(self):
@@ -399,7 +436,8 @@ class Bot():
         if self.client.connected:
 
             print("Connected")
-            if self.sayHello == 0:
+            self.received_observation = True
+            if self.sayhello == 0:
                 self.sayhello = 1
                 self.client.sendName(self.name)
                 if hasattr(self, 'botcolor'):
@@ -410,11 +448,31 @@ class Bot():
 
         else:
             print("Disconnected")
-            # bug: deveria ser self.running. do jeito que ta da NameError e nao reconecta
-            if running:
-                self.sayhello = 0
-            
-                print("Connecting again...")
-                while(not self.client.connect(self.host, self.port)):
-                    print("Connection failed... Trying to connect in 5 seconds...")
-                    time.sleep(5)
+            if self.running:
+                self.Reconnect("desconectou")
+
+    # joga fora o cliente velho e cria outro. reaproveitar o mesmo dava briga entre a
+    # thread velha de leitura e a nova (as duas mexem em connected/active).
+    # os handlers ficam numa lista da classe HandleClient, entao o cliente novo ja recebe eles
+    def Reconnect(self, motivo):
+        if not self.reconnect_lock.acquire(blocking=False):
+            return
+        try:
+            print("Reconectando (" + motivo + ")...")
+            self.gameStatus = ""
+            self.received_observation = True
+            old = self.client
+            old.active = False
+            try:
+                old.client_socket.close()
+            except Exception:
+                pass
+
+            self.sayhello = 0
+            self.client = HandleClient()
+            while self.running and not self.client.connect(self.host, self.port):
+                print("Connection failed... Trying to connect in 5 seconds...")
+                time.sleep(5)
+            self.last_msg_at = time.time()
+        finally:
+            self.reconnect_lock.release()

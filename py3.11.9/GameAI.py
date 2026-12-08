@@ -19,7 +19,10 @@ __email__ = "abaffa@inf.puc-rio.br"
 #############################################################
 
 import random
+import threading
 from Map.Position import Position
+from ai import config, logger
+from ai.knowledge_base import KnowledgeBase
 from enum import Enum
 from typing import List, Dict
 
@@ -35,6 +38,19 @@ class GameAI():
     dir = "north"
     score = 0
     energy = 0
+    game_status = ""
+    game_time = 0
+    last_attacker = None
+    last_target = None
+    # observacoes do ciclo atual e distancia do inimigo na mira (None = ninguem)
+    obs = []
+    enemy_steps = None
+
+    def __init__(self):
+        self.player = Position()
+        self.kb = KnowledgeBase()
+        # GetObservations vem da thread do socket e GetDecision da thread do timer
+        self.lock = threading.Lock()
 
     # <summary>
     # Refresh player status
@@ -47,7 +63,16 @@ class GameAI():
     # <param name="energy">player energy</param>
     # comparando com a posicao anterior da pra saber se bateu (nao mexeu) ou se teleportou (pulou longe)
     def SetStatus(self, x: int, y: int, dir: str, state: str, score: int, energy: int):
-        
+
+        if state == "dead" and self.state != "dead":
+            logger.evento(self.game_time, f"morreu em ({x},{y}) com {score} pontos")
+            # energia caiu pra 0 de uma vez = poco. se vinha perdendo de 10 em 10 foi tiro
+            levou_tiro = self.last_attacker is not None and self.energy <= 10
+            with self.lock:
+                novidades = self.kb.morreu(x, y, levou_tiro)
+            for n in novidades:
+                logger.evento(self.game_time, n)
+
         self.SetPlayerPosition(x, y)
         self.dir = dir.lower()
 
@@ -167,6 +192,12 @@ class GameAI():
         # aqui, recebe-se as observacoes dos sensores para as
         # coordenadas atuais do player
         # damage e hit chegam sozinhos fora do ciclo, nao podem apagar as outras observacoes
+        if o == ["damage"] or o == ["hit"]:
+            return
+
+        self.obs = list(o)
+        self.enemy_steps = None
+
         for s in o:
         
             if s == "blocked":
@@ -199,13 +230,14 @@ class GameAI():
             elif s == "hit":
                 pass
             
-            elif s.startswith("enemy#"):
-                # o enunciado fala que pode vir "eneny#", ver no log
-                # TODO: guardar em self, essa variavel steps se perde
+            elif s.startswith("enemy#") or s.startswith("eneny#"):
+                # o enunciado fala que pode vir "eneny#" (erro de digitacao do servidor)
                 try:
-                    steps = int(s.replace("enemy#", ""))
-                except:
+                    self.enemy_steps = int(s.split("#")[1])
+                except ValueError:
                     pass
+
+        self.AtualizarKB()
 
 
     # <summary>
@@ -217,14 +249,77 @@ class GameAI():
         # como "apagar/esquecer" as observacoes?
         # devemos apagar as atuais para poder receber novas
         # se nao apagarmos, as novas se misturam com as anteriores
-        pass
+        self.obs = []
+        self.enemy_steps = None
+        # nao observar nada tambem e informacao (sem brisa = vizinhas sem poco)
+        self.AtualizarKB()
+
+    # passa a observacao do ciclo pra memoria do mapa
+    def AtualizarKB(self):
+        if self.state != "game":
+            return
+        with self.lock:
+            novidades = self.kb.atualizar(self.player.x, self.player.y, self.dir, self.obs, self.game_time)
+        for n in novidades:
+            if n.startswith("parede"):
+                logger.debug(self.game_time, n)
+            else:
+                logger.evento(self.game_time, n)
     
+
+    # o Bot chama quando o estado do jogo muda (Ready, Game, Gameover)
+    def OnGameStatus(self, status):
+        self.game_status = status
+        if status == "Game":
+            self.NovaPartida()
+        elif status == "Gameover" and config.LOG_NIVEL >= 1:
+            # mapa que o bot montou na partida, pra comparar com o visualizador
+            with self.lock:
+                c = self.kb.contagem()
+                mapa = self.kb.desenhar((self.player.x, self.player.y), self.dir)
+            logger.evento(self.game_time, f"fim de partida: {self.score} pontos, mapa conhecido {c}")
+            print(mapa, flush=True)
+
+    # tudo que o bot aprendeu tem que ser esquecido aqui, nao pode passar de uma partida pra outra
+    def NovaPartida(self):
+        with self.lock:
+            self.kb.reset()
+        self.last_attacker = None
+        self.last_target = None
+        self.obs = []
+        self.enemy_steps = None
+        logger.evento(0, "nova partida, memoria zerada")
+
+    # nome de quem atirou na gente / de quem a gente acertou
+    def OnDamage(self, nome):
+        self.last_attacker = nome
+        logger.evento(self.game_time, f"levou tiro de {nome}")
+
+    def OnHit(self, nome):
+        self.last_target = nome
+        logger.evento(self.game_time, f"acertou {nome}")
+
 
     # <summary>
     # Get Decision
     # </summary>
     # <returns>command string to new decision</returns>
     def GetDecision(self) -> str:
+
+        # morto ou fora da partida nao faz nada (e nao enche o log)
+        if self.state != "game":
+            return ""
+
+        decisao, motivo = self.Decidir()
+        logger.decisao(self.game_time, self.player.x, self.player.y, self.dir,
+                       self.energy, self.score, self.obs, decisao, motivo)
+        # a KB precisa saber de onde a gente saiu pra deduzir parede e teleporte
+        with self.lock:
+            self.kb.registrar_acao(decisao, self.player.x, self.player.y, self.dir)
+        return decisao
+
+    # devolve (acao, motivo). o motivo vai pro log
+    def Decidir(self):
 
         # IMPLEMENTAR
         # Qual a decisão do seu bot?
@@ -244,22 +339,7 @@ class GameAI():
         # Exemplo de decisão aleatória:
         n = random.randint(0,7)
 
-        if n == 0:
-            return "virar_direita"
-        elif n == 1:
-            return "virar_esquerda"
-        elif n == 2:
-            return "andar"
-        elif n == 3:
-            return "atacar"
-        elif n == 4:
-            return "pegar_ouro"
-        elif n == 5:
-            return "pegar_anel"
-        elif n == 6:
-            return "pegar_powerup"
-        elif n == 7:
-            return "andar_re"
-
-        return ""
+        acoes = ["virar_direita", "virar_esquerda", "andar", "atacar",
+                 "pegar_ouro", "pegar_anel", "pegar_powerup", "andar_re"]
+        return acoes[n], "aleatorio (sem IA ainda)"
 

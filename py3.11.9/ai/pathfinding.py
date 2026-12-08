@@ -109,3 +109,19 @@ def bfs_frontier(kb, inicio, evitar=()):
 
 def nearest(kb, inicio, predicado, evitar=()):
     return bfs(kb, inicio, predicado, evitar)
+
+
+def alcancaveis(kb, inicio, evitar=()):
+    # todas as casas que da pra chegar andando so por casa segura
+    vistos = {inicio}
+    fila = deque([inicio])
+    casas = {(inicio[0], inicio[1])}
+    while fila:
+        estado = fila.popleft()
+        for _, prox in vizinhos(kb, estado, evitar):
+            if prox not in vistos:
+                vistos.add(prox)
+                casas.add((prox[0], prox[1]))
+                fila.append(prox)
+    return casas
+

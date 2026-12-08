@@ -20,10 +20,11 @@ __email__ = "abaffa@inf.puc-rio.br"
 
 import random
 import threading
+import time
 from Map.Position import Position
 from ai import config, logger
 from ai.knowledge_base import KnowledgeBase
-from ai.pathfinding import bfs_frontier
+from ai.fsm import Contexto, Maquina
 from enum import Enum
 from typing import List, Dict
 
@@ -50,6 +51,9 @@ class GameAI():
     def __init__(self):
         self.player = Position()
         self.kb = KnowledgeBase()
+        self.fsm = Maquina()
+        self.ultimo_dano = -1e9
+        self.ultimo_hit = -1e9
         # GetObservations vem da thread do socket e GetDecision da thread do timer
         self.lock = threading.Lock()
 
@@ -193,7 +197,11 @@ class GameAI():
         # aqui, recebe-se as observacoes dos sensores para as
         # coordenadas atuais do player
         # damage e hit chegam sozinhos fora do ciclo, nao podem apagar as outras observacoes
-        if o == ["damage"] or o == ["hit"]:
+        if o == ["damage"]:
+            self.ultimo_dano = time.monotonic()
+            return
+        if o == ["hit"]:
+            self.ultimo_hit = time.monotonic()
             return
 
         self.obs = list(o)
@@ -285,6 +293,9 @@ class GameAI():
     def NovaPartida(self):
         with self.lock:
             self.kb.reset()
+            self.fsm.reset()
+        self.ultimo_dano = -1e9
+        self.ultimo_hit = -1e9
         self.last_attacker = None
         self.last_target = None
         self.obs = []
@@ -334,15 +345,12 @@ class GameAI():
         # 4- envia decisão ao servidor
         # 5- após ação enviada, reinicia voltando ao passo 1
         
-        # TODO: trocar pela maquina de estados (pegar > atacar > fugir > cacar > recuperar > coletar > explorar)
-        # nunca pegar sem luz (-5) nem atirar sem enemy (-10)
-
-        # por enquanto so explora: vai ate a casa segura nao visitada mais perto
-        inicio = (self.player.x, self.player.y, self.dir)
+        # maquina de estados (ai/fsm.py): pegar > atacar > fugir > cacar > recuperar > coletar > explorar > arriscar
+        ctx = Contexto(x=self.player.x, y=self.player.y, dir=self.dir, energia=self.energy,
+                       obs=set(self.obs), kb=self.kb, tempo_jogo=self.game_time,
+                       enemy_steps=self.enemy_steps, ultimo_dano=self.ultimo_dano,
+                       ultimo_hit=self.ultimo_hit)
         with self.lock:
-            evitar = self.kb.bloqueios_ativos(self.game_time)
-            acoes, alvo = bfs_frontier(self.kb, inicio, evitar)
-        if acoes:
-            return acoes[0], f"explorar {alvo}"
-        return "", "nada seguro pra explorar"
+            estado, acao, motivo = self.fsm.decide(ctx)
+        return acao, f"{estado.value.upper()}: {motivo}"
 

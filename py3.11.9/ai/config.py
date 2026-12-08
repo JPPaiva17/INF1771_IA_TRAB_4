@@ -13,3 +13,22 @@ LOG_NIVEL = int(os.environ.get("BOT_LOG", "1"))
 # se tiver um caminho aqui o log tambem vai pra esse arquivo (so pra gente olhar depois,
 # o bot nunca le isso de volta)
 LOG_ARQUIVO = os.environ.get("BOT_LOG_ARQUIVO", "")
+
+# ---------- decisao (fase 6) ----------
+# duracao da partida no servidor de treino (medido na fase 1). usado pra decidir se vale arriscar
+DURACAO_PARTIDA = int(os.environ.get("BOT_DURACAO", "300"))
+
+LOW_ENERGY = 30             # abaixo disso foge quando tem inimigo perto
+SAIR_FUGA_ENERGY = 50       # so sai do modo fuga acima disso (histerese)
+FIGHT_ENERGY = 50           # acima disso vai atras de quem ta perto
+POWERUP_SEEK_ENERGY = 70    # abaixo disso vale ir buscar power-up conhecido
+HUNT_MAX_TURNS = 3          # giros procurando inimigo antes de desistir
+DANO_RECENTE = 1.5          # segundos que um tiro levado ainda conta como "acabei de levar"
+FUGA_MAX = 2.5              # segundos no maximo fugindo de um tiro
+
+ANTI_LOOP_JANELA = 16       # olha as ultimas N posicoes
+ANTI_LOOP_DISTINTAS = 3     # se ficou em <= N casas diferentes nesse tempo, ta em loop
+IGNORAR_ALVO = 10           # segundos ignorando um alvo que deu loop
+
+ARRISCAR_MAX_PROB = 0.34    # chance maxima de poco aceita no modo arriscar
+ARRISCAR_TEMPO_MIN = 45     # se faltar menos que isso (s) nao arrisca poco, fica parado

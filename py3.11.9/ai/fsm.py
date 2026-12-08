@@ -7,7 +7,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 
-from ai import config
+from ai import config, fuzzy, risco
 from ai.geometry import ahead, manhattan, neighbors4, turn_left, turn_right
 from ai.pathfinding import alcancaveis, astar, bfs, passavel
 
@@ -20,6 +20,7 @@ class Estado(Enum):
     RECUPERAR = "recuperar"
     COLETAR = "coletar"
     EXPLORAR = "explorar"
+    RONDA = "ronda"
     ARRISCAR = "arriscar"
     ESPERAR = "esperar"
 
@@ -64,6 +65,8 @@ class Maquina:
         self.fuga_eixo = None         # "x" ou "y": eixo da ultima fuga lateral
         self.fuga_fim = -1e9          # quando a ultima fuga terminou
         self.modo_fraco = False       # histerese da energia baixa
+        self.ronda_falhas = 0         # quantas vezes conferi bem depois e o item nao tinha voltado
+        self.ronda_checks = {}        # (x, y) -> (quantas vezes conferi, quando foi a ultima)
 
     # ---------- entrada ----------
 
@@ -91,6 +94,7 @@ class Maquina:
             (Estado.RECUPERAR, self.recuperar),
             (Estado.COLETAR, self.coletar),
             (Estado.EXPLORAR, self.explorar),
+            (Estado.RONDA, self.ronda),
             (Estado.ARRISCAR, self.arriscar),
         ]
 
@@ -119,6 +123,11 @@ class Maquina:
         if ctx.enemy_steps is None:
             return None
         self.giros_caca = 0
+        if config.USAR_FUZZY:
+            ag = self._agressividade(ctx, ctx.enemy_steps)
+            if ag < config.FUZZY_ATACAR:
+                return None
+            return "atacar", f"inimigo a {ctx.enemy_steps} na frente (agressividade {ag:.2f})"
         levando_tiro = ctx.agora - ctx.ultimo_dano <= config.DANO_RECENTE
         quase_morto = ctx.acertos_alvo >= config.ACERTOS_PRA_MATAR
         # quase sem energia e levando tiro: trocar tiro e perder. so insiste se ele tambem ta quase morto
@@ -155,7 +164,11 @@ class Maquina:
             if ctx.energia > config.ENERGIA_CRITICA:
                 return "virar_direita", "levou tiro num corredor, virando pra achar o atirador"
 
-        if self.modo_fraco and "steps" in ctx.obs:
+        if config.USAR_FUZZY:
+            fraco = "steps" in ctx.obs and self._agressividade(ctx, 2) < config.FUZZY_FUGIR
+        else:
+            fraco = self.modo_fraco and "steps" in ctx.obs
+        if fraco:
             alvo = self._casa_longe(ctx, 4)
             if alvo:
                 self.fuga_alvo = alvo
@@ -169,7 +182,12 @@ class Maquina:
         if "steps" not in ctx.obs:
             self.giros_caca = 0
             return None
-        if ctx.energia < config.FIGHT_ENERGY or self.giros_caca >= config.HUNT_MAX_TURNS:
+        if self.giros_caca >= config.HUNT_MAX_TURNS:
+            return None
+        if config.USAR_FUZZY:
+            if self._agressividade(ctx, 2) < config.FUZZY_CACAR:
+                return None
+        elif ctx.energia < config.FIGHT_ENERGY:
             return None
         self.giros_caca += 1
         # se vi ele na mira faz pouco, vira pro lado de onde ele tava em vez de girar no escuro
@@ -210,6 +228,36 @@ class Maquina:
             return acoes[0], f"explorar {alvo}"
         return None
 
+    def ronda(self, ctx):
+        # nada pra explorar: volta nos lugares onde ja peguei item pra ver se reapareceu.
+        # nao sabemos se o servidor faz isso, entao se conferir algumas vezes e nunca voltar, desiste
+        kb = ctx.kb
+        if not config.USAR_RONDA:
+            return None
+        if kb.respawn_visto is not True and self.ronda_falhas >= config.RONDA_MAX_FALHAS:
+            return None
+        agora = ctx.tempo_jogo
+
+        def pronto(p, sumiu):
+            # cada vez que confiro e nao tem nada, espero o dobro pra voltar ali
+            n, ultima = self.ronda_checks.get(p, (0, sumiu))
+            return agora - ultima >= config.RONDA_ESPERA * (2 ** n)
+
+        prontos = {p for p, t in kb.itens_sumidos.items() if pronto(p, t)}
+        if ctx.pos in prontos:
+            # cheguei e nao tem luz (senao o PEGAR tinha pego)
+            n, _ = self.ronda_checks.get(ctx.pos, (0, 0))
+            self.ronda_checks[ctx.pos] = (n + 1, agora)
+            if kb.respawn_visto is not True and agora - kb.itens_sumidos[ctx.pos] >= config.RONDA_PROVA:
+                self.ronda_falhas += 1
+            prontos.discard(ctx.pos)
+        if not prontos:
+            return None
+        acoes, alvo = bfs(kb, ctx.estado_busca, lambda x, y: (x, y) in prontos, self._evitar(ctx))
+        if acoes:
+            return acoes[0], f"conferindo se o item voltou em {alvo}"
+        return None
+
     def arriscar(self, ctx):
         # sem casa segura pra explorar. escolhe a casa de menor risco que da pra alcancar.
         # teleporte possivel e melhor que poco possivel (teleporte nao mata)
@@ -233,6 +281,9 @@ class Maquina:
         return None
 
     # ---------- ajudas ----------
+
+    def _agressividade(self, ctx, distancia):
+        return fuzzy.agressividade(ctx.energia, distancia, ctx.agora - ctx.ultimo_dano, ctx.acertos_alvo)
 
     def _evitar(self, ctx):
         return ctx.kb.bloqueios_ativos(ctx.tempo_jogo)
@@ -279,18 +330,10 @@ class Maquina:
         # chance de poco = 1 / (quantas vizinhas da brisa ainda podem ser poco), pega a maior
         kb = ctx.kb
         evitar = self._evitar(ctx)
+        p_pocos = risco.probabilidades(kb, "poco")
+        p_teles = risco.probabilidades(kb, "tele")
         # so vizinhas de casas que eu ja pisei: dessas eu sei o que senti
         chego = {p for p in alcancaveis(kb, ctx.estado_busca, evitar) if kb.cell(*p).visited}
-
-        def prob(pos, conjunto, provado):
-            p = 0.0
-            for b in neighbors4(*pos):
-                if b in conjunto:
-                    cand = [v for v in neighbors4(*b)
-                            if not kb.cell(*v).wall and not getattr(kb.cell(*v), provado)]
-                    if cand:
-                        p = max(p, 1 / len(cand))
-            return p
 
         vistas = set()
         r = []
@@ -302,8 +345,8 @@ class Maquina:
                 c = kb.cell(*v)
                 if c.wall or c.pit or c.tele or c.safe:
                     continue
-                p_poco = 0.0 if c.no_pit else prob(v, kb.brisas, "no_pit")
-                p_tele = 0.0 if c.no_tele else prob(v, kb.flashes, "no_tele")
+                p_poco = 0.0 if c.no_pit else p_pocos.get(v, config.DENSIDADE_POCO)
+                p_tele = 0.0 if c.no_tele else p_teles.get(v, config.DENSIDADE_TELE)
                 r.append((v, p_poco, p_tele))
         return r
 

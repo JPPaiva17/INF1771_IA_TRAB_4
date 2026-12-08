@@ -56,6 +56,8 @@ class KnowledgeBase:
         self.inimigo = None         # (x, y, tempo) estimado pelo enemy#N
         self.steps_em = None        # tempo do ultimo "steps"
         self.bloqueios = {}         # (x, y) -> tempo. casa onde bateu com inimigo perto (pode ser ele)
+        self.itens_sumidos = {}     # (x, y) -> tempo em que o item sumiu (pra ronda)
+        self.respawn_visto = None   # None = nao sei, True = vi item reaparecer
         self.brisas = set()         # casas visitadas com brisa
         self.flashes = set()        # casas visitadas com flash
 
@@ -101,7 +103,7 @@ class KnowledgeBase:
             self.flashes.add((x, y))
 
         self._propagar(novidades)
-        self._itens(c, obs, tempo)
+        self._itens(x, y, c, obs, tempo, novidades)
         self._inimigos(x, y, dir, obs, tempo)
         return novidades
 
@@ -173,15 +175,21 @@ class KnowledgeBase:
                     novidades.append(f"teleporte certo em {cand[0]}")
                     mudou = True
 
-    def _itens(self, c, obs, tempo):
-        if "blueLight" in obs:
-            c.item = "treasure"
-            c.item_seen_at = tempo
-        elif "redLight" in obs:
-            c.item = "powerup"
+    def _itens(self, x, y, c, obs, tempo, novidades):
+        luz = "treasure" if "blueLight" in obs else "powerup" if "redLight" in obs else None
+        if luz:
+            if (x, y) in self.itens_sumidos:
+                # voltei num lugar onde o item tinha sumido e ele ta la de novo
+                passou = tempo - self.itens_sumidos.pop((x, y))
+                if not self.respawn_visto:
+                    novidades.append(f"item reapareceu em {(x, y)} depois de {passou}s")
+                self.respawn_visto = True
+            c.item = luz
             c.item_seen_at = tempo
         else:
-            # tinha item e agora nao tem luz: alguem pegou (ou a gente)
+            if c.item:
+                # tinha item e agora nao tem luz: alguem pegou (ou a gente)
+                self.itens_sumidos[(x, y)] = tempo
             c.item = None
 
     def _inimigos(self, x, y, dir, obs, tempo):

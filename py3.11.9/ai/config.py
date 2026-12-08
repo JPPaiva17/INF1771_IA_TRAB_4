@@ -34,3 +34,19 @@ IGNORAR_ALVO = 10           # segundos ignorando um alvo que deu loop
 
 ARRISCAR_MAX_PROB = 0.34    # chance maxima de poco aceita no modo arriscar
 ARRISCAR_TEMPO_MIN = 45     # se faltar menos que isso (s) nao arrisca poco, fica parado
+
+# ---------- extras (fase 8) ----------
+USAR_FUZZY = True           # False volta pros limiares fixos da fase 6/7
+FUZZY_ATACAR = 0.30         # com inimigo na frente, atira se agressividade >= isso
+FUZZY_CACAR = 0.55          # com passos perto, vai procurar se >= isso
+FUZZY_FUGIR = 0.35          # com passos perto, foge se < isso
+
+# chance a priori de uma casa qualquer ser poco / teleporte (chute pelos mapas vistos:
+# uns 35 pocos e 6 teleportes em 2006 casas)
+DENSIDADE_POCO = 0.02
+DENSIDADE_TELE = 0.003
+
+USAR_RONDA = True           # voltar nos lugares onde ja teve item pra ver se reapareceu
+RONDA_ESPERA = 30           # segundos depois de pegar antes de voltar pra conferir (dobra a cada tentativa)
+RONDA_PROVA = 90            # so conta como "nao volta" se ja passou isso desde que o item sumiu
+RONDA_MAX_FALHAS = 3        # com isso de provas de que nao volta, desiste da ronda

@@ -57,7 +57,10 @@ class KnowledgeBase:
         self.steps_em = None        # tempo do ultimo "steps"
         self.bloqueios = {}         # (x, y) -> tempo. casa onde bateu com inimigo perto (pode ser ele)
         self.itens_sumidos = {}     # (x, y) -> tempo em que o item sumiu (pra ronda)
-        self.respawn_visto = None   # None = nao sei, True = vi item reaparecer
+        self.itens_tipo = {}        # (x, y) -> "treasure" ou "powerup" (lembra mesmo depois de pegar)
+        # None = nao sei, True = sei que volta (o professor avisou ou eu vi)
+        self.respawn_visto = True if config.ITEM_VOLTA_CONHECIDO else None
+        self.tempo_volta = config.ITEM_VOLTA
         self.brisas = set()         # casas visitadas com brisa
         self.flashes = set()        # casas visitadas com flash
 
@@ -184,7 +187,11 @@ class KnowledgeBase:
                 if not self.respawn_visto:
                     novidades.append(f"item reapareceu em {(x, y)} depois de {passou}s")
                 self.respawn_visto = True
+                if 0 < passou < self.tempo_volta:
+                    self.tempo_volta = passou
+                    novidades.append(f"itens voltam em ate {passou}s")
             c.item = luz
+            self.itens_tipo[(x, y)] = luz
             c.item_seen_at = tempo
         else:
             if c.item:

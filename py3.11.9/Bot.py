@@ -36,7 +36,7 @@ class Bot():
 
     # sem cor o servidor sorteia uma a cada conexao
     botcolor = (255,255,255)  # BOT COLOR
-    name = "Donk" # BOT NAME
+    name = "Donk666" # BOT NAME
     # servidor de treino. confirmar se no dia da competicao e o mesmo
     # BOT_HOST=localhost pra usar o simulador sem mexer aqui
     host = os.environ.get("BOT_HOST", "atari.icad.puc-rio.br") # SERVER

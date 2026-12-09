@@ -37,7 +37,7 @@ ARRISCAR_TEMPO_MIN = 45     # se faltar menos que isso (s) nao arrisca poco, fic
 
 # ---------- extras (fase 8) ----------
 USAR_FUZZY = True           # False volta pros limiares fixos da fase 6/7
-FUZZY_ATACAR = 0.30         # com inimigo na frente, atira se agressividade >= isso
+FUZZY_ATACAR = 0.20         # com inimigo na frente, atira se agressividade >= isso
 FUZZY_CACAR = 0.55          # com passos perto, vai procurar se >= isso
 FUZZY_FUGIR = 0.35          # com passos perto, foge se < isso
 
@@ -47,6 +47,21 @@ DENSIDADE_POCO = 0.02
 DENSIDADE_TELE = 0.003
 
 USAR_RONDA = True           # voltar nos lugares onde ja teve item pra ver se reapareceu
-RONDA_ESPERA = 30           # segundos depois de pegar antes de voltar pra conferir (dobra a cada tentativa)
+RONDA_ESPERA = 20           # segundos depois de pegar antes de voltar pra conferir (dobra a cada tentativa)
 RONDA_PROVA = 90            # so conta como "nao volta" se ja passou isso desde que o item sumiu
 RONDA_MAX_FALHAS = 3        # com isso de provas de que nao volta, desiste da ronda
+
+ITEM_VOLTA = int(os.environ.get("BOT_ITEM_VOLTA", "15"))
+ITEM_VOLTA_CONHECIDO = True     # ja comeca sabendo que volta, nao precisa descobrir
+SEG_POR_PASSO = 0.12            # cada acao leva uns 0.1 s + rede
+VALOR_TESOURO = 750             # ouro 1000 / anel 500, nao da pra saber qual e pela luz
+VALOR_POWERUP = 200             # so conta se a energia nao ta cheia
+ITEM_TAXA_MIN = 15              # pontos por passo minimos pra largar a exploracao e ir no item
+ITEM_ESPERA_MAX = 2             # chegar no maximo isso antes do item voltar
+ITEM_COOLDOWN = 3               # cheguei e nao tinha nada: deixa esse lugar quieto por um tempo
+
+MAX_TIROS_SEM_HIT = 4           # tiros seguidos sem acertar antes de parar
+PAUSA_TIRO = 1.5                # segundos sem atirar depois disso
+
+PERSEGUIR_ENERGIA = 80          # so vai atras de inimigo com energia alta
+PERSEGUIR_MAX_DIST = 12         # e se ele tiver perto

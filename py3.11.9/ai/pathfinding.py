@@ -111,6 +111,23 @@ def nearest(kb, inicio, predicado, evitar=()):
     return bfs(kb, inicio, predicado, evitar)
 
 
+def distancias(kb, inicio, evitar=()):
+    vistos = {inicio: 0}
+    fila = deque([inicio])
+    dist = {(inicio[0], inicio[1]): 0}
+    while fila:
+        estado = fila.popleft()
+        d = vistos[estado] + 1
+        for _, prox in vizinhos(kb, estado, evitar):
+            if prox not in vistos:
+                vistos[prox] = d
+                casa = (prox[0], prox[1])
+                if casa not in dist:
+                    dist[casa] = d
+                fila.append(prox)
+    return dist
+
+
 def alcancaveis(kb, inicio, evitar=()):
     # todas as casas que da pra chegar andando so por casa segura
     vistos = {inicio}

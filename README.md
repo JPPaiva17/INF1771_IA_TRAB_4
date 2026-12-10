@@ -1,12 +1,13 @@
-# Donk — INF1771 Trabalho Final (Desafio dos Drones, 2025.2)
+# Donk666
+
+**Bot:** Donk666
+
+**Aluno:** João Pedro de Oliveira Andrade Paiva
+**Matrícula:** 2110569
+
+INF1771 Inteligência Artificial, Trabalho Final (Desafio dos Drones, 2025.2)
 
 Bot para o desafio final de Inteligência Artificial: um drone que explora um mapa desconhecido de 59×34, coleta tesouros, evita poços e teleportes e enfrenta os drones dos outros grupos. Ele se conecta ao servidor da disciplina pela porta 8888 usando o devkit em Python do professor.
-
-## Integrantes
-
-| Nome | Matrícula |
-|---|---|
-| _preencher_ | _preencher_ |
 
 ## Técnica de IA
 
@@ -87,7 +88,7 @@ python Program.py
 
 No Windows: `py -3.11 -m venv .venv`, `.venv\Scripts\activate`, e depois `run.bat` dentro de `py3.11.9`. No macOS/Linux também tem o `run.sh`.
 
-Configuração em `py3.11.9/Bot.py` (nome `Donk`, cor branca) e em `py3.11.9/ai/config.py` (limiares). Dá para trocar algumas coisas sem mexer no código:
+Configuração em `py3.11.9/Bot.py` (nome `Donk666`, cor branca) e em `py3.11.9/ai/config.py` (limiares). Dá para trocar algumas coisas sem mexer no código:
 
 | Variável | Padrão | Para quê |
 |---|---|---|
